@@ -1170,31 +1170,57 @@ stop_plain_dashboard() {
   wait_port_free "$PROXY_PORT" 5 || true
 }
 
-# The shell block: starts vdm only when the daemon is not installed, and sets ANTHROPIC_BASE_URL only when the
-# proxy answers. So Claude Code keeps working when vdm is down (it talks to Anthropic with its own login).
+# The shell block. Claude Code uses the vdm proxy (ANTHROPIC_BASE_URL) only when vdm answers, so it keeps
+# working when vdm is down (it talks to Anthropic with its own login). The check runs each time Claude starts
+# (the claude function), not only when the terminal opens: a terminal opened while vdm restarted (an upgrade, a
+# crash) still gets the proxy. While vdm starts, Claude waits for it. vdm is started here only when the daemon
+# is not loaded; a vdm that was quit on purpose stays off.
 shell_block() {
   cat <<SHELL_EOF
 # BEGIN claude-account-switcher
-_vdm_wait=1
-if ! lsof -iTCP:$DASHBOARD_PORT -sTCP:LISTEN -t >/dev/null 2>&1; then
-  # The daemon (vdm daemon on) runs vdm when it is loaded; else start it here
-  if ! { [ -f "\$HOME/Library/LaunchAgents/$LAUNCH_LABEL.plist" ] && launchctl print "gui/\$(id -u)/$LAUNCH_LABEL" >/dev/null 2>&1; }; then
-    nohup node ~/.claude/account-switcher/dashboard.mjs >/dev/null 2>&1 &
-    disown
-    _vdm_wait=6 # just started: wait up to 3 s for the proxy
-  fi
+# How vdm runs: off (no daemon: start it here), stopped (quit on purpose), on (running or starting)
+_vdm_daemon() {
+  local s
+  [ -f "\$HOME/Library/LaunchAgents/$LAUNCH_LABEL.plist" ] && s=\$(launchctl print "gui/\$(id -u)/$LAUNCH_LABEL" 2>/dev/null) || { echo off; return; }
+  case "\$s" in
+    *"state = running"*) echo on ;;
+    *"last exit code = 0"*) echo stopped ;;  # Quit vdm or vdm dashboard stop: launchd waits for the next login
+    *) echo on ;;                            # crashed or starting: launchd starts it within 10 s
+  esac
+}
+_vdm_start() { lsof -iTCP:$DASHBOARD_PORT -sTCP:LISTEN -t >/dev/null 2>&1 || (nohup node ~/.claude/account-switcher/dashboard.mjs >/dev/null 2>&1 &); }
+# True when the proxy answers. Waits while vdm starts (up to 15 s), not when it was quit on purpose.
+_vdm_up() {
+  local n=0 started=
+  while :; do
+    nc -z localhost $PROXY_PORT >/dev/null 2>&1 && return 0
+    case "\$(_vdm_daemon)" in
+      stopped) echo "vdm is off. Claude Code uses its own login, with no account switching. To start vdm: vdm dashboard start" >&2; return 1 ;;
+      off) [ -n "\$started" ] || { _vdm_start; started=1; } ;;
+    esac
+    if [ \$n -ge 30 ]; then
+      echo "vdm did not answer in 15 s. Claude Code uses its own login, with no account switching. See: vdm daemon status" >&2
+      return 1
+    fi
+    [ \$n -eq 2 ] && echo "Waiting for vdm to start..." >&2
+    n=\$((n + 1))
+    sleep 0.5
+  done
+}
+# Each Claude start checks vdm again (aliases that run claude use this too). Another ANTHROPIC_BASE_URL is left
+# alone, and so is a claude function of your own.
+if ! typeset -f claude >/dev/null 2>&1 || typeset -f claude | grep -q _vdm_up; then
+  function claude {
+    if [ "\${ANTHROPIC_BASE_URL:-http://localhost:$PROXY_PORT}" = "http://localhost:$PROXY_PORT" ]; then
+      if _vdm_up; then export ANTHROPIC_BASE_URL=http://localhost:$PROXY_PORT; else unset ANTHROPIC_BASE_URL; fi
+    fi
+    command claude "\$@"
+  }
 fi
-# Use the proxy only when it answers. A terminal opened while vdm ran keeps it: open a new one after vdm stops.
-while :; do
-  if nc -z localhost $PROXY_PORT >/dev/null 2>&1; then export ANTHROPIC_BASE_URL=http://localhost:$PROXY_PORT; break; fi
-  _vdm_wait=\$((_vdm_wait - 1))
-  if [ "\$_vdm_wait" -le 0 ]; then
-    if [ "\${ANTHROPIC_BASE_URL:-}" = "http://localhost:$PROXY_PORT" ]; then unset ANTHROPIC_BASE_URL; fi
-    break
-  fi
-  sleep 0.5
-done
-unset _vdm_wait
+# New terminal: start vdm when it is not running and the daemon is off; set the proxy now when vdm answers
+if ! lsof -iTCP:$DASHBOARD_PORT -sTCP:LISTEN -t >/dev/null 2>&1 && [ "\$(_vdm_daemon)" = off ]; then _vdm_start; fi
+if nc -z localhost $PROXY_PORT >/dev/null 2>&1; then export ANTHROPIC_BASE_URL=http://localhost:$PROXY_PORT
+elif [ "\${ANTHROPIC_BASE_URL:-}" = "http://localhost:$PROXY_PORT" ]; then unset ANTHROPIC_BASE_URL; fi
 # END claude-account-switcher
 SHELL_EOF
 }
