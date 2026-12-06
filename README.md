@@ -37,7 +37,7 @@ Restart your terminal. Done.
 
 The installer:
 - copies vdm to `~/.claude/account-switcher/` and links the `vdm` command,
-- adds a block to your shell file (`.zshrc` or `.bashrc`) that sets `ANTHROPIC_BASE_URL=http://localhost:3334` when vdm answers,
+- adds a block to your shell file (`.zshrc` or `.bashrc`): each time Claude Code starts, it sets `ANTHROPIC_BASE_URL=http://localhost:3334` when vdm answers,
 - turns on the **daemon**: vdm runs in the background, starts when you log in, and starts again after a crash,
 - builds the **menu bar icon**, if the Command Line Tools are installed.
 
@@ -96,11 +96,11 @@ vdm menubar off      Remove the icon
 - **Why a daemon.** Without it, your shell starts vdm when you open a terminal. After a crash or a reboot, vdm stays down until you open a new terminal, and Claude Code cannot connect meanwhile. The daemon is the same program (same ports, same memory: about 70 MB), but macOS keeps it running.
 - **Files.** `~/Library/LaunchAgents/io.github.loekj.vdm.plist` (daemon) and `io.github.loekj.vdm.menubar.plist` (icon). The log is `~/.claude/account-switcher/dashboard.log` (emptied when it passes 10 MB).
 - **Stop for a while.** `vdm dashboard stop` (or the icon's *Quit vdm…*) stops vdm until your next login (or `vdm dashboard start`). A crash restarts it; a stop does not.
-- **Your shell file** sets `ANTHROPIC_BASE_URL` only when the vdm proxy answers. When vdm is down, a new terminal leaves it unset, so Claude Code talks to Anthropic directly with its own login. A terminal opened while vdm ran keeps the proxy: open a new one after you stop vdm. The block starts vdm only when the daemon is not loaded, and then waits up to 3 s for it. vdm updates the block in place, also through a symlink (dotfiles repo), and keeps a backup (`.zshrc.vdm-backup`).
+- **Your shell file** sets `ANTHROPIC_BASE_URL` only when the vdm proxy answers. It checks each time you start Claude Code (a small `claude` function; aliases that run `claude` use it too), not only when the terminal opens. So a terminal opened while vdm restarted still gets the proxy. While vdm starts (after a crash, an upgrade or a login), Claude Code waits for it, up to 15 s. When vdm is off on purpose (*Quit vdm…*, `vdm dashboard stop`), Claude Code starts at once and talks to Anthropic directly with its own login, with no account switching; a line in the terminal says so. Sessions that already run keep their setting: after you stop vdm, start them again. The block starts vdm only when no daemon runs it and no vdm runs yet, so there is never a second one: a new terminal with no daemon starts it and waits up to 3 s; Claude Code starts it when there is no daemon, or when the daemon stays unloaded for 8 s (longer than a restart). It leaves another `ANTHROPIC_BASE_URL` and a `claude` function of your own alone. vdm updates the block in place, also through a symlink (dotfiles repo), and keeps a backup (`.zshrc.vdm-backup`).
 - **Node from nvm, fnm, asdf, mise or volta?** The daemon remembers the real path of `node` (not the shim). If that version is removed, it falls back to Homebrew's `node`, and `vdm daemon status` tells you to run `vdm daemon on` again.
-- **No GUI login (only SSH)?** launchd cannot start the daemon then; `vdm dashboard start` and new terminals start vdm the old way.
+- **No GUI login (only SSH)?** launchd cannot start the daemon then; `vdm dashboard start` starts vdm the old way, and so does Claude Code after 8 s.
 - **Sessions you start with *Start in background*** keep running when vdm restarts or upgrades.
-- **The icon** shows whether vdm runs (a warning sign when it is down, an hourglass when every account is used up). Its menu lists each account: active one ticked, `week 42%`, `fresh`, `used up · back in 2d 3h`, or `login expired`. It has *Open dashboard*, *Restart vdm*, **Quit vdm…** (stops vdm and the icon until your next login, or until `vdm dashboard start`; new terminals do not start it again while the daemon is on) and *Hide icon* (only the icon). To turn vdm off for good: `vdm daemon off` and `vdm menubar off`, or `./uninstall.sh`. While vdm is off, Claude Code in terminals with `ANTHROPIC_BASE_URL` set cannot reach Anthropic. It only reads what vdm already knows (`/api/profiles?light=1`: no extra requests to Anthropic), every 20 seconds.
+- **The icon** shows whether vdm runs (a warning sign when it is down, an hourglass when every account is used up). Its menu lists each account: active one ticked, `week 42%`, `fresh`, `used up · back in 2d 3h`, or `login expired`. It has *Open dashboard*, *Restart vdm*, **Quit vdm…** (stops vdm and the icon until your next login, or until `vdm dashboard start`; new terminals do not start it again while the daemon is on) and *Hide icon* (only the icon). To turn vdm off for good: `vdm daemon off` and `vdm menubar off`, or `./uninstall.sh`. While vdm is off, Claude Code sessions that already use vdm cannot reach Anthropic; new ones start without it. It only reads what vdm already knows (`/api/profiles?light=1`: no extra requests to Anthropic), every 20 seconds.
 
 ## Usage
 
@@ -325,7 +325,7 @@ To run a throwaway copy of the proxy without touching your real login, point it 
 ./uninstall.sh
 ```
 
-It stops vdm, removes the daemon and the menu bar icon (their LaunchAgents), the shell block and the `vdm` link. Keychain credentials are not touched — Claude Code keeps working normally. Remove `ANTHROPIC_BASE_URL` from open terminals (or open new ones).
+It stops vdm, removes the daemon and the menu bar icon (their LaunchAgents), the shell block and the `vdm` link. Keychain credentials are not touched — Claude Code keeps working normally. Open new terminals (open ones keep `ANTHROPIC_BASE_URL` and the `claude` function).
 
 ## License
 
